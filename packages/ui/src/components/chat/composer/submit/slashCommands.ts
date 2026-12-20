@@ -120,6 +120,7 @@ const LOCAL_ACTION_COMMANDS = new Set([
     'handoff-review',
     'compact',
     'fork',
+    'btw',
 ]);
 
 export function parseSlashCommand(text: string): ParsedSlashCommand | null {
@@ -147,7 +148,7 @@ export function planLocalSlashCommand(
     if (!command) return null;
 
     if (LOCAL_ACTION_COMMANDS.has(command.name)) {
-        if (!hasSession) return null;
+        if (!hasSession && command.name !== 'btw') return null;
 
         return {
             command,
@@ -156,7 +157,7 @@ export function planLocalSlashCommand(
         };
     }
 
-    if (command.name === 'btw' || findMagicPromptCommand(command.name)) {
+    if (findMagicPromptCommand(command.name)) {
         return {
             command,
             kind: 'prompt',

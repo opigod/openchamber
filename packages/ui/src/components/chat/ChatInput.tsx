@@ -2,7 +2,9 @@ import React from 'react';
 import { usePendingDraftDictation } from '@/hooks/usePendingDraftDictation';
 import { usePendingSharedDraftContent } from '@/hooks/usePendingSharedDraftContent';
 import { useI18n } from '@/lib/i18n';
+import { buildBtwHandoffText } from '@/lib/btw';
 import type { ChatInputProps } from './composer/input/chatInputProps';
+import { BtwDialog } from './btw/BtwDialog';
 import { createComposerKeyHandler } from './composer/input/createComposerKeyHandler';
 import { renderComposerDialogs } from './composer/input/renderComposerDialogs';
 import { renderComposerForm } from './composer/input/renderComposerForm';
@@ -217,6 +219,19 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 rows, filePicker, referencePicker, editorActions, completions, fileDrop, parallelRun,
                 editorHandlers, paste, dictation, selection,
             })}
+            {sessionScope.currentSessionId ? (
+                <BtwDialog
+                    parentSessionId={sessionScope.currentSessionId}
+                    ownerKey={sessionScope.btwOwnerKey}
+                    directory={sessionScope.currentSessionDirectoryForSync ?? sessionScope.currentDirectory ?? null}
+                    onContinueInChat={(thread) => {
+                        const text = buildBtwHandoffText(thread, i18n.t('chat.btw.handoffContext'));
+                        if (!text) return;
+                        draftHistory.restoreDraft(sessionScope.chatDraftIdentity, text, new Set());
+                        column.focusColumnInput();
+                    }}
+                />
+            ) : null}
             {renderComposerDialogs({
                 referencePickerState, mobileShell, language, referencePicker, referenceDrafts,
                 sessionScope, reviewFlow, attachmentPreview, preferences, referenceActions, filePicker,

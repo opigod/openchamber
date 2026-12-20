@@ -1,8 +1,9 @@
 import React from 'react';
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { openBtwComposer } from '@/lib/btw';
 import { createPortal, flushSync } from 'react-dom';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useChatColumnActions, useChatSessionSelection } from '../chatColumnSession';
+import { useChatColumnActions, useChatColumnIdentity, useChatSessionSelection } from '../chatColumnSession';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useSessionDirectory } from '@/sync/sync-context';
 import { useInputStore } from '@/sync/input-store';
@@ -120,10 +121,10 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const activeAddToChatCleanupRef = React.useRef<(() => void) | null>(null);
   const currentSessionId = useChatSessionSelection().sessionId;
   const { focusInput: focusColumnInput, pinned: columnPinned } = useChatColumnActions();
+  const columnIdentity = useChatColumnIdentity();
   const newSessionDraftOpen = useSessionUIStore((state) => state.newSessionDraft?.open);
   const addContextDraft = useInlineCommentDraftStore((state) => state.addDraft);
   const setPendingInputText = useInputStore((state) => state.setPendingInputText);
-  const requestBtwComposer = useInputStore((state) => state.requestBtwComposer);
   const isMobile = useUIStore((state) => state.isMobile);
   const projects = useProjectsStore((state) => state.projects);
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
@@ -480,16 +481,14 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
 
   const handleAskOpenChamber = React.useCallback(() => {
     if (!currentSessionId || !selectedTextMarkdown) return;
-    requestBtwComposer({
-      parentSessionId: currentSessionId,
-      text: appendWithLineBreaks('', wrapMarkdownSelectionForChat(selectedTextMarkdown)),
-    });
+    openBtwComposer(
+      currentSessionId,
+      `${columnIdentity ?? 'main'}:${currentSessionId}`,
+      appendWithLineBreaks('', wrapMarkdownSelectionForChat(selectedTextMarkdown)),
+    );
     hideMenu();
     window.getSelection()?.removeAllRanges();
-    queueMicrotask(() => {
-      focusColumnInput();
-    });
-  }, [currentSessionId, focusColumnInput, hideMenu, requestBtwComposer, selectedTextMarkdown]);
+  }, [columnIdentity, currentSessionId, hideMenu, selectedTextMarkdown]);
 
   const handleReadAloud = React.useCallback(() => {
     if (isReading) {

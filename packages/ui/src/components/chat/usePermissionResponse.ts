@@ -69,6 +69,7 @@ export const usePermissionResponse = (
     activePermissionCards.push(card);
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.target instanceof Element && event.target.matches('[data-permission-deny-reason]')) return;
+      if (event.target instanceof Element && event.target.closest('[data-btw-dialog="true"]')) return;
       const target = columnOfEvent(event);
       let owner: typeof card | undefined;
       let focused: typeof card | undefined;

@@ -87,13 +87,25 @@ describe('planLocalSlashCommand', () => {
             kind: 'prompt',
             attachedContext: 'send',
         });
-        expect(planLocalSlashCommand('/btw why?', 'normal', true, true)?.kind).toBe('prompt');
+        expect(planLocalSlashCommand('/btw why?', 'normal', true, true)).toEqual({
+            command: { name: 'btw', argument: 'why?' },
+            kind: 'action',
+            attachedContext: 'retain',
+        });
     });
 
     test('session actions stay on the normal send path for a new-session draft', () => {
         for (const command of ['compact', 'undo', 'redo', 'timeline']) {
             expect(planLocalSlashCommand(`/${command}`, 'normal', false, false)).toBeNull();
         }
+    });
+
+    test('/btw stays local without a session instead of creating one', () => {
+        expect(planLocalSlashCommand('/btw why?', 'normal', false, false)).toEqual({
+            command: { name: 'btw', argument: 'why?' },
+            kind: 'action',
+            attachedContext: 'none',
+        });
     });
 
     test('shell mode and server-owned commands stay outside local planning', () => {

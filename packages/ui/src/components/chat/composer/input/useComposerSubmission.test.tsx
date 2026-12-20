@@ -13,6 +13,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { QueuedMessage } from '@/stores/messageQueueStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { ChildStoreManager } from '@/sync/child-store';
+import { useBtwStore } from '@/stores/useBtwStore';
 import { setActionRefs } from '@/sync/session-actions';
 import { setSyncRefs } from '@/sync/sync-refs';
 import { createComposerText } from '../state/composerText';
@@ -152,7 +153,6 @@ function Probe({ text, sessionPhase, queuedMessages = [] }: ProbeProps) {
             btwSessionId: null,
             activeRuntimeKey: runtimeKey,
             chatDraftIdentity: identity,
-            immediateBtwSubmitRef: { current: null },
             sendHeldByMissingFolder: () => false,
             setReviewDialogOpen: () => {},
             consumePendingSyntheticParts: () => null,
@@ -160,6 +160,7 @@ function Probe({ text, sessionPhase, queuedMessages = [] }: ProbeProps) {
             projectActionsRef: { current: null },
             clearAttachedFiles: () => {},
             btwComposerSessionId: null,
+            btwOwnerKey: `main:${PARENT_ID}`,
             sessionFolder: { tracked: false, missing: false, confirmed: false, recheck: () => {}, markMissing: () => {}, clearSendMark: () => {} },
             spaceTarget: null,
         },
@@ -232,6 +233,7 @@ beforeEach(() => {
     sentCalls.length = 0;
     queuedDrafts.length = 0;
     replyCalls.length = 0;
+    useBtwStore.setState({ threadsBySession: {}, dialogByParent: {} });
 
     useConfigStore.setState({ isConnected: true, hasEverConnected: true });
     useAuthSessionStore.setState({ state: 'ok' });
@@ -255,6 +257,33 @@ afterEach(() => {
     act(() => { root.unmount(); });
     replySpy.mockRestore();
     dom.restore();
+});
+
+describe('useComposerSubmission /btw', () => {
+    test('asks the parent session transiently and stores the exchange in a new thread', async () => {
+        const generate = spyOn(opencodeClient, 'generateSessionText').mockResolvedValue('side answer');
+        try {
+            renderProbe({ text: '/btw what changed?', sessionPhase: 'idle' });
+            await act(async () => {
+                await submission.handleSubmit();
+                await Promise.resolve();
+            });
+
+            expect(sentCalls).toEqual([]);
+            expect(generate).toHaveBeenCalledTimes(1);
+            expect(generate.mock.calls[0]?.[0]).toBe(PARENT_ID);
+            const threads = useBtwStore.getState().threadsBySession[PARENT_ID] ?? [];
+            expect(threads).toHaveLength(1);
+            expect(threads[0]?.exchanges[0]).toMatchObject({
+                status: 'answered',
+                answer: 'side answer',
+                question: 'what changed?',
+            });
+            expect(useBtwStore.getState().dialogByParent[PARENT_ID]?.threadId).toBe(threads[0]?.id);
+        } finally {
+            generate.mockRestore();
+        }
+    });
 });
 
 describe('useComposerSubmission with waiting ownWork worker (#8474)', () => {

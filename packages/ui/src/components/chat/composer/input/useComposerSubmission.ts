@@ -42,7 +42,7 @@ import { loadMagicPrompts } from '@/lib/magicPrompts';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { createChatDraftIdentity, getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { useBtwStore } from '@/stores/useBtwStore';
-import { buildBtwSyntheticTexts, btwPendingComposerKey, preparePendingBtwSend, startBtwSession } from '@/lib/btw';
+import { buildBtwSyntheticTexts, openBtwComposer, preparePendingBtwSend, runBtwQuestion, startBtwSession } from '@/lib/btw';
 import { parseAgentMentions } from '@/lib/messages/agentMentions';
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -91,7 +91,7 @@ type Dependencies = {
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'isMobileCommentOpen' | 'hasDrafts' | 'attachmentsToSend' | 'inlineDraftTarget' | 'consumeDrafts'>;
     sendHandlers: Pick<ComposerSendHandlers, 'handleSubmitRef' | 'handleQueueMessageRef'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'pendingFirstSend' | 'composerQueuedMessages' | 'getCurrentInputSnapshot' | 'hasQueuedMessages'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'currentSessionId' | 'btwPanel' | 'newSessionDraftOpen' | 'newSessionDraft' | 'btwDirectory' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'inputMode' | 'btwSessionId' | 'activeRuntimeKey' | 'chatDraftIdentity' | 'immediateBtwSubmitRef' | 'sendHeldByMissingFolder' | 'setReviewDialogOpen' | 'consumePendingSyntheticParts' | 'isPromotedBtwSession' | 'projectActionsRef' | 'clearAttachedFiles' | 'btwComposerSessionId' | 'sessionFolder' | 'spaceTarget'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'currentSessionId' | 'btwPanel' | 'newSessionDraftOpen' | 'newSessionDraft' | 'btwDirectory' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'inputMode' | 'btwSessionId' | 'activeRuntimeKey' | 'chatDraftIdentity' | 'sendHeldByMissingFolder' | 'setReviewDialogOpen' | 'consumePendingSyntheticParts' | 'isPromotedBtwSession' | 'projectActionsRef' | 'clearAttachedFiles' | 'btwComposerSessionId' | 'btwOwnerKey' | 'sessionFolder' | 'spaceTarget'>;
     parallelRun: Pick<ReturnType<typeof useComposerParallelRun>, 'parallel'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'autoReviewRunning'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'messageQueueTarget' | 'takeForSend'>;
@@ -130,9 +130,9 @@ export function useComposerSubmission({
     const {
         isBtwActive, currentSessionId, btwPanel, newSessionDraftOpen, newSessionDraft, btwDirectory,
         currentSessionDirectoryForSync, currentDirectory, attachedFiles, inputMode, btwSessionId,
-        activeRuntimeKey, chatDraftIdentity, immediateBtwSubmitRef, sendHeldByMissingFolder,
+        activeRuntimeKey, chatDraftIdentity, sendHeldByMissingFolder,
         setReviewDialogOpen, consumePendingSyntheticParts, isPromotedBtwSession, projectActionsRef,
-        clearAttachedFiles, btwComposerSessionId, sessionFolder, spaceTarget,
+        clearAttachedFiles, btwComposerSessionId, btwOwnerKey, sessionFolder, spaceTarget,
     } = sessionScope;
     const { parallel } = parallelRun;
     const { sessionPhase, autoReviewRunning } = sessionLifecycle;
@@ -271,32 +271,41 @@ export function useComposerSubmission({
             : null;
         if (commandPlan?.kind === 'prompt') {
             const magicCommand = findMagicPromptCommand(commandPlan.command.name);
-            const commandIsAvailable = commandPlan.command.name === 'btw'
-                ? Boolean(currentSessionId)
-                : magicCommand !== null && canRunCommand(magicCommand, {
-                    hasSession: Boolean(currentSessionId),
-                    hasDraft: newSessionDraftOpen,
-                });
+            const commandIsAvailable = magicCommand !== null && canRunCommand(magicCommand, {
+                hasSession: Boolean(currentSessionId),
+                hasDraft: newSessionDraftOpen,
+            });
             if (!commandIsAvailable) commandPlan = null;
         }
         if (commandPlan?.command.name === 'handoff-review' && (isMobile || isVSCodeRuntime())) commandPlan = null;
 
-        if (commandPlan?.kind === 'prompt' && commandPlan.command.name === 'btw' && currentSessionId) {
-            const targetComposerId = btwSessionId ?? btwPendingComposerKey(currentSessionId);
-            const targetIdentity = createChatDraftIdentity(
-                activeRuntimeKey,
-                btwDirectory ?? currentSessionDirectoryForSync ?? currentDirectory,
-                targetComposerId,
-            );
-            const argument = commandPlan.command.argument.trim();
-            handoffDraft(targetIdentity, isBtwActive ? argument : argument || null);
-            useInputStore.getState().moveAttachedFiles(chatDraftIdentity, targetIdentity);
-            if (argument && targetIdentity) immediateBtwSubmitRef.current = { identity: targetIdentity, text: argument };
-            if (btwSessionId) {
-                useBtwStore.getState().setPanelState(currentSessionId, { collapsed: false });
+        if (commandPlan?.kind === 'action' && commandPlan.command.name === 'btw') {
+            if (!currentSessionId) {
+                toast.error(t('chat.chatInput.toast.openSessionFirst'));
                 return;
             }
-            useBtwStore.getState().setPanelState(currentSessionId, { pending: true, creating: false, collapsed: false });
+            clearDraft(chatDraftIdentity, takenComposerText);
+            if (composerText.get() !== '') {
+                setMessage('');
+                confirmedMentionsRef.current.clear();
+                persistDraftImmediately(chatDraftIdentity, '');
+            }
+            messageHistory.reset();
+            setPromptHistorySearch(null);
+            setExpandedInput(false);
+            if (isMobile) composerRef.current?.blur();
+            const question = commandPlan.command.argument.trim();
+            const targetDirectory = currentSessionDirectoryForSync ?? currentDirectory ?? null;
+            const threadId = openBtwComposer(currentSessionId, btwOwnerKey);
+            if (question) {
+                void runBtwQuestion({
+                    parentSessionId: currentSessionId,
+                    threadId,
+                    directory: targetDirectory,
+                    question,
+                    runtimeKey: getRuntimeKey(),
+                });
+            }
             return;
         }
 

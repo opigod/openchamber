@@ -464,7 +464,7 @@ export const useKeyboardShortcuts = () => {
       }
       if (
         target?.closest('[role="dialog"]')
-        || target?.closest('[data-btw-composer="true"]')
+        || target?.closest('[data-btw-composer="true"], [data-btw-dialog="true"]')
         || isTerminalEventTarget(target)
         || isVimEditorEventTarget(target)
         || dropdownOpen

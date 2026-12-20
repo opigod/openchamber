@@ -1502,10 +1502,8 @@ class OpencodeService {
     }
   }
 
-  async generateSessionText(sessionId: string, prompt: string, directory?: string | null): Promise<string> {
-    const result = await call("session.generate", () =>
-      this.clientFor(directory).session.generate({ sessionID: sessionId, prompt }),
-    )
+  async generateSessionText(sessionId: string, prompt: string, options?: { directory?: string | null; signal?: AbortSignal }): Promise<string> {
+    const result = await call("session.generate", () => this.clientFor(options?.directory).session.generate({ sessionID: sessionId, prompt }, options?.signal ? { signal: options.signal } : undefined))
     return result.text
   }
 

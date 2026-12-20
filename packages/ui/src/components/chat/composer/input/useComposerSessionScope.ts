@@ -24,6 +24,8 @@ import { probeFolder } from '@/lib/locations/folderPresence';
 import type { SpaceTarget } from '@/lib/spaces/space-model-offer';
 import { useMessageSelecting } from '@/stores/useMessageSelectionStore';
 import { useScopedBlockingForms, useScopedBlockingPermissions } from '@/sync/sync-context';
+import { useBtwStore } from '@/stores/useBtwStore';
+import { useChatColumnIdentity } from '../../chatColumnSession';
 import { resolveWorkDraftComposerKey, NEW_CHAT_DRAFT_DIRECTORY } from './composerDraftIdentity';
 
 const probeSessionLocation = (directory: string) => (locationOf(directory).kind === 'node' ? probeFolder(directory) : opencodeClient.getLocationAvailability(directory));
@@ -67,6 +69,14 @@ export function useComposerSessionScope({
     const trustPausedDirectory = useOpenCodeTrustPaused(trustDirectory) ? trustDirectory : null;
 
     const btwPanel = useBtwPanelState(currentSessionId, currentSessionDirectoryForSync ?? currentDirectory ?? undefined);
+
+    const columnIdentity = useChatColumnIdentity();
+
+    const btwOwnerKey = `${columnIdentity ?? 'main'}:${currentSessionId ?? ''}`;
+
+    const btwDialogOpen = useBtwStore((s) => Boolean(
+        currentSessionId && s.dialogByParent[currentSessionId]?.ownerKey === btwOwnerKey,
+    ));
 
     const pendingForms = useScopedBlockingForms(currentSessionId, currentSessionDirectoryForSync ?? currentDirectory ?? undefined);
 
@@ -237,7 +247,7 @@ export function useComposerSessionScope({
     return {
         spaceTarget,
         currentSessionId, currentDirectory, isBtwActive, btwComposerSessionId, sessionAgentPick,
-        btwAgentSelection, btwModelSelection, activeRuntimeKey, chatDraftIdentity, inputMode, attachedFiles,
+        btwAgentSelection, btwModelSelection, btwOwnerKey, btwDialogOpen, activeRuntimeKey, chatDraftIdentity, inputMode, attachedFiles,
         closeReviewDialog, newSessionDraftOpen, newSessionDraft, currentSessionDirectoryForSync,
         btwSessionId, isBtwPanelVisible, draftCaretModeRef, immediateBtwSubmitRef, pendingBtwComposerRequest,
         consumePendingBtwComposerRequest, btwDirectory, btwPanel, sendHeldByMissingFolderRef,

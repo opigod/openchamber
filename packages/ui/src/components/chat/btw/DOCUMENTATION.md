@@ -1,8 +1,33 @@
-# BTW panel
+# BTW
 
 ## Ownership
 
-This module owns the `/btw` peek panel, its composer dock priority, and its parent-scoped live identity. Session creation, promotion, deletion, and inherited-history filtering belong to `@/lib/btw`; transient panel state belongs to `useBtwStore`. The transcript body is the shared `MessageList`; this module owns only the fork tail, the footer cards and the body height.
+The module owns both `/btw` surfaces: the transient `BtwDialog` used by the current stateless side question, and the legacy fork-backed `BtwPanel` kept for old `/btw` sessions. Side questions run through `runBtwQuestion` in `@/lib/btw`, which calls OpenCode `session.generate` on the parent session and never creates, forks, or writes session history. Side-question threads and exchanges live in `useBtwStore.threadsBySession` and persist per parent session through `createDeferredSafeJSONStorage`; the active dialog owner lives in `useBtwStore.dialogByParent` and is checked against the owning composer column so two panels cannot stack dialogs. The legacy panel's fork lifecycle belongs to `@/lib/btw`; its UI-only state lives in `useBtwStore.byParent`. The transcript body is the shared `MessageList`; this module owns only the fork tail, the footer cards and the body height.
+
+## Stateless side-question invariants
+
+- `/btw` is planned as a local action even in a new-session draft, so it can explain that a session is needed without creating one. The draft text stays in the composer and nothing is sent.
+- `/btw` always opens a new thread; older threads stay in the dialog sidebar for this parent session. Selecting an old thread reopens its transcript and draft for follow-ups, and the New action starts another thread without deleting the old ones.
+- Each thread can hold multiple exchanges. A follow-up prompt carries the thread's earlier answered exchanges into `session.generate`, so the side conversation keeps its own context even though the main session never stores it.
+- Threads survive closing the dialog and app reloads. A running exchange left in persisted state becomes a retryable interrupted failure on rehydrate; closing the dialog does not abort a running exchange, and Stop aborts only that exchange.
+- The dialog uses the parent session's model and context through `session.generate`; attachments stay in the composer. Each request owns its `AbortController` and a five-minute timeout; stopping it never affects the main turn.
+- Request state is memory-only for in-flight controllers. A stale runtime key or exchange id cannot publish an answer into another request; a runtime switch interrupts in-flight exchanges while keeping persisted history.
+- The dialog is keyed by parent session and composer owner (`ChatColumnIdentity` + session id). Continue in chat copies every answered exchange into the main composer and focuses that column's composer, so the main agent receives the side context when the next message is sent.
+- Legacy fork sessions remain hidden and promoted fork sessions keep receiving the synthetic notice that lifts the old boundary instructions. New side questions do not write btw metadata or link metadata.
+
+## Decisions
+
+### Why persisted threads and not one transient request
+
+Closing the dialog must not lose a side conversation, and follow-ups need earlier side-question context that the parent session does not hold. Each parent session stores a list of threads with exchanges and draft; only the list is persisted, while controllers and dialog ownership stay in memory. Persisted running exchanges normalize to interrupted on load because their controller cannot survive a restart.
+
+### Why the main composer receives the handoff text
+
+The main agent only sees messages in the parent session. Continue in chat builds a readable transcript of the answered side exchanges and restores it into that column's composer instead of silently sending a turn, so the user can add their instruction before the main agent sees and records the btw context.
+
+### Why glass dialog styling
+
+The 2.11 shell uses translucent glass surfaces (`--oc-glass-popover-opacity`, `--oc-glass-blur`, `--oc-glass-saturation`). The dialog uses the same tokens over the dialog backdrop and a two-pane layout that becomes a horizontal history strip on narrow screens, keeping the sidebar reachable on Android.
 
 ## Invariants
 

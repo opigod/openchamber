@@ -26,6 +26,17 @@ const metadataPatches: Array<{ sessionId: string; result: Record<string, unknown
 const sessionMessageReads: string[] = [];
 
 mock.module('@/lib/opencode/client', () => ({
+  OpencodeApiError: class OpencodeApiError extends Error {
+    status: number | undefined;
+    tag: string | undefined;
+    detail: string;
+    constructor(operation: string, message: string, options: { status?: number; tag?: string }) {
+      super(`${operation} failed: ${message}`);
+      this.status = options.status;
+      this.tag = options.tag;
+      this.detail = message;
+    }
+  },
   isOpencodeNotFound: (error: Error) => error === forkBeforeNotFound,
   opencodeClient: {
     forkSession: (sessionId: string, options?: ForkOptions) => forkSessionImpl(sessionId, options),

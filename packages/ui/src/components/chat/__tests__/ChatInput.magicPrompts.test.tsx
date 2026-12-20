@@ -132,6 +132,7 @@ const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { useMessageQueueStore, createMessageQueueTarget, getMessageQueueKey } = await import('@/stores/messageQueueStore');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
+const { useBtwStore } = await import('@/stores/useBtwStore');
 const { OpenCode } = await import('@opencode/client');
 const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 
@@ -152,6 +153,7 @@ beforeEach(() => {
   promptReads = [];
   promptsStatus = 200;
   sent = [];
+  useBtwStore.setState({ threadsBySession: {}, dialogByParent: {}, byParent: {} });
   useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
   useDirectoryStore.setState({ currentDirectory: WORKTREE });
   useSessionUIStore.setState({
@@ -174,7 +176,7 @@ afterAll(() => {
 });
 
 /** Mounts the composer, types `text`, submits it and returns the editor text afterwards. */
-const submitInComposer = async (text: string, options?: { attachment: AttachedFile; queue: boolean }, setup?: () => void, beforeSubmit?: () => void): Promise<string> => {
+const submitInComposer = async (text: string, options?: { attachment: AttachedFile; queue: boolean }, setup?: () => void, beforeSubmit?: () => void, inspect?: (container: HTMLElement) => void | Promise<void>): Promise<string> => {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -232,12 +234,88 @@ const submitInComposer = async (text: string, options?: { attachment: AttachedFi
       }
       await new Promise((resolve) => setTimeout(resolve, 300));
     });
+    await inspect?.(container);
     return view.state.doc.toString();
   } finally {
     await act(async () => root.unmount());
     container.remove();
   }
 };
+
+test('/btw opens a new side-question thread without sending a chat message', async () => {
+  const remaining = await submitInComposer('/btw');
+
+  const threads = useBtwStore.getState().threadsBySession['ses_feature'] ?? [];
+  expect(threads).toHaveLength(1);
+  expect(threads[0]?.exchanges).toEqual([]);
+  expect(useBtwStore.getState().dialogByParent['ses_feature']?.threadId).toBe(threads[0]?.id);
+  expect(remaining).toBe('');
+  expect(sent).toEqual([]);
+});
+
+test('/btw opens the dialog with the persisted thread history sidebar', async () => {
+  let oldThreadId = '';
+  let sawDialog = false;
+  let sawOldThread = false;
+  let sawComposer = false;
+  const remaining = await submitInComposer('/btw', undefined, () => {
+    const store = useBtwStore.getState();
+    oldThreadId = store.createThread('ses_feature', 'main:ses_feature');
+    const exchangeId = store.beginExchange('ses_feature', oldThreadId, 'old question');
+    if (exchangeId) store.succeedExchange('ses_feature', oldThreadId, exchangeId, 'old answer', 2);
+    store.closeDialog('ses_feature', 'main:ses_feature');
+  }, undefined, () => {
+    sawDialog = document.body.querySelector('[data-btw-dialog="true"]') !== null;
+    sawOldThread = document.body.querySelector(`[data-btw-thread="${oldThreadId}"]`) !== null;
+    sawComposer = document.body.querySelector('[data-btw-dialog="true"] textarea') !== null;
+  });
+
+  expect(remaining).toBe('');
+  expect(sawDialog).toBe(true);
+  expect(sawOldThread).toBe(true);
+  expect(sawComposer).toBe(true);
+  expect(useBtwStore.getState().threadsBySession['ses_feature']).toHaveLength(2);
+});
+
+test('selecting an old side thread and continuing hands its transcript to the main composer', async () => {
+  let oldThreadId = '';
+  const remaining = await submitInComposer('/btw', undefined, () => {
+    const store = useBtwStore.getState();
+    oldThreadId = store.createThread('ses_feature', 'main:ses_feature');
+    const exchangeId = store.beginExchange('ses_feature', oldThreadId, 'old question');
+    if (exchangeId) store.succeedExchange('ses_feature', oldThreadId, exchangeId, 'old answer', 2);
+    store.closeDialog('ses_feature', 'main:ses_feature');
+  }, undefined, async () => {
+    const oldThread = document.body.querySelector<HTMLButtonElement>(`[data-btw-thread="${oldThreadId}"]`);
+    if (!oldThread) throw new Error('old thread is not in the sidebar');
+    await act(async () => { oldThread.click(); });
+    expect(useBtwStore.getState().dialogByParent['ses_feature']?.threadId).toBe(oldThreadId);
+    expect(document.body.querySelector('[data-btw-dialog="true"]')?.textContent).toContain('old answer');
+    const continueButton = [...document.body.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Continue in chat'));
+    if (!continueButton) throw new Error('Continue in chat is missing');
+    await act(async () => { continueButton.click(); });
+  });
+
+  expect(useBtwStore.getState().dialogByParent['ses_feature']).toBeUndefined();
+  expect(remaining).toContain('Continued from a /btw side conversation:');
+  expect(remaining).toContain('old answer');
+});
+
+test('/btw in a new-session draft stays local and sends nothing', async () => {
+  const remaining = await submitInComposer('/btw why?', undefined, () => {
+    useSessionUIStore.setState((state) => ({
+      currentSessionId: null,
+      currentSessionDirectory: null,
+      newSessionDraft: { ...state.newSessionDraft, open: true, target: 'chat' },
+    }));
+  });
+
+  expect(sent).toEqual([]);
+  expect(remaining).toBe('/btw why?');
+  expect(useBtwStore.getState().threadsBySession).toEqual({});
+  expect(useBtwStore.getState().dialogByParent).toEqual({});
+});
 
 test("sends the command with the prompts that apply in the session's directory", async () => {
   await submitInComposer('/workspace-review');

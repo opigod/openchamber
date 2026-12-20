@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { btwModelAvailability, resolveBtwSelection, useBtwStore } from './useBtwStore';
 import { useSelectionStore } from '@/sync/selection-store';
+import { flushDeferredStorage, getDeferredSafeStorage } from './utils/safeStorage';
 
 const composerModel = { providerId: 'openai', modelId: 'gpt-5.6-terra' };
 const input = {
@@ -190,5 +191,105 @@ describe('btwModelAvailability', () => {
 
   test('drops a saved Auto when routing cannot honour it', () => {
     expect(btwModelAvailability(catalog, false)?.(AUTO)).toBe(false);
+  });
+});
+
+describe('btw thread history', () => {
+  beforeEach(() => {
+    useBtwStore.setState({ threadsBySession: {}, dialogByParent: {} });
+  });
+
+  test('a new thread opens the dialog and keeps older content threads in history', () => {
+    const firstId = useBtwStore.getState().createThread('parent-1', 'main:parent-1');
+    expect(useBtwStore.getState().dialogByParent['parent-1']).toEqual({ ownerKey: 'main:parent-1', threadId: firstId });
+    useBtwStore.getState().setThreadDraft('parent-1', firstId, 'first question');
+    useBtwStore.getState().beginExchange('parent-1', firstId, 'first question');
+    const secondId = useBtwStore.getState().createThread('parent-1', 'main:parent-1');
+    expect(secondId).not.toBe(firstId);
+    expect(useBtwStore.getState().threadsBySession['parent-1']?.map((thread) => thread.id)).toEqual([secondId, firstId]);
+    expect(useBtwStore.getState().openThread('parent-1', 'main:parent-1', firstId)).toBe(true);
+    expect(useBtwStore.getState().dialogByParent['parent-1']?.threadId).toBe(firstId);
+  });
+
+  test('closing keeps a thread with content and removes an empty one', () => {
+    const threadId = useBtwStore.getState().createThread('parent-1', 'main:parent-1');
+    useBtwStore.getState().closeDialog('parent-1', 'main:parent-1');
+    expect(useBtwStore.getState().dialogByParent['parent-1']).toBeUndefined();
+    expect(useBtwStore.getState().threadsBySession['parent-1']).toBeUndefined();
+
+    const keptId = useBtwStore.getState().createThread('parent-1', 'main:parent-1');
+    useBtwStore.getState().setThreadDraft('parent-1', keptId, '');
+    const exchangeId = useBtwStore.getState().beginExchange('parent-1', keptId, 'why?');
+    expect(exchangeId).not.toBeNull();
+    useBtwStore.getState().closeDialog('parent-1', 'main:parent-1');
+    expect(useBtwStore.getState().threadsBySession['parent-1']?.[0]?.id).toBe(keptId);
+    expect(threadId).not.toBe(keptId);
+  });
+
+  test('a running exchange blocks a second exchange until it succeeds or fails', () => {
+    const threadId = useBtwStore.getState().createThread('parent-1', 'main:parent-1');
+    useBtwStore.getState().setThreadDraft('parent-1', threadId, 'first');
+    const exchangeId = useBtwStore.getState().beginExchange('parent-1', threadId, 'first');
+    if (!exchangeId) throw new Error('exchange did not start');
+    expect(useBtwStore.getState().threadsBySession['parent-1']?.[0]?.draft).toBe('');
+    expect(useBtwStore.getState().beginExchange('parent-1', threadId, 'second')).toBeNull();
+
+    useBtwStore.getState().succeedExchange('parent-1', threadId, exchangeId, 'answer', 2);
+    expect(useBtwStore.getState().threadsBySession['parent-1']?.[0]?.exchanges[0]).toMatchObject({
+      status: 'answered',
+      answer: 'answer',
+      completedAt: 2,
+    });
+
+    const second = useBtwStore.getState().beginExchange('parent-1', threadId, 'second');
+    if (!second) throw new Error('second exchange did not start');
+    useBtwStore.getState().failExchange('parent-1', threadId, second, 'timeout');
+    expect(useBtwStore.getState().threadsBySession['parent-1']?.[0]?.exchanges[1]).toMatchObject({
+      status: 'failed',
+      failure: { reason: 'timeout' },
+    });
+
+    const retried = useBtwStore.getState().retryExchange('parent-1', threadId, second);
+    expect(retried).toBe(second);
+    expect(useBtwStore.getState().threadsBySession['parent-1']?.[0]?.exchanges[1]?.status).toBe('running');
+  });
+
+  test('dismissing a failed exchange ignores stale ids and empty questions do not start', () => {
+    const threadId = useBtwStore.getState().createThread('parent-1', 'main:parent-1');
+    expect(useBtwStore.getState().beginExchange('parent-1', threadId, '   ')).toBeNull();
+    const exchangeId = useBtwStore.getState().beginExchange('parent-1', threadId, 'first');
+    if (!exchangeId) throw new Error('exchange did not start');
+    useBtwStore.getState().succeedExchange('parent-1', threadId, 'stale', 'wrong', 1);
+    useBtwStore.getState().succeedExchange('parent-1', threadId, exchangeId, 'right', 2);
+    expect(useBtwStore.getState().threadsBySession['parent-1']?.[0]?.exchanges[0]?.answer).toBe('right');
+  });
+
+  test('rehydrating restores history and interrupts an exchange that was running when the app closed', async () => {
+    const storage = getDeferredSafeStorage();
+    useBtwStore.setState({ threadsBySession: {}, dialogByParent: {} });
+    storage.setItem('openchamber.btwThreads.v1', JSON.stringify({
+      state: {
+        threadsBySession: {
+          'parent-1': [{
+            id: 'thread-1',
+            parentSessionId: 'parent-1',
+            createdAt: 1,
+            updatedAt: 2,
+            draft: 'next question',
+            exchanges: [{ id: 'exchange-1', question: 'why?', status: 'running', createdAt: 1 }],
+          }],
+        },
+      },
+      version: 1,
+    }));
+    flushDeferredStorage();
+    await useBtwStore.persist.rehydrate();
+    const thread = useBtwStore.getState().threadsBySession['parent-1']?.[0];
+    expect(thread?.id).toBe('thread-1');
+    expect(thread?.draft).toBe('next question');
+    expect(thread?.exchanges[0]?.status).toBe('failed');
+    expect(thread?.exchanges[0]?.failure?.reason).toBe('interrupted');
+    storage.removeItem('openchamber.btwThreads.v1');
+    flushDeferredStorage();
   });
 });
